@@ -50,9 +50,13 @@ test("uses a multiplier of one for empty or non-positive values", () => {
 });
 
 test("formats long and fractional durations and friendly descriptions", () => {
-  assert.equal(formatTime(360065), "100:01:05");
+  assert.equal(formatTime(86399), "23:59:59");
+  assert.equal(formatTime(86400), "1d 00:00:00");
+  assert.equal(formatTime(360065), "4d 04:01:05");
   assert.equal(formatTime(61.5), "00:01:01");
   assert.equal(getFriendlyTimeDesc(0), "0 hours, 0 minutes, 0 seconds");
   assert.equal(getFriendlyTimeDesc(3661), "1 hour, 1 minute, 1 second");
+  assert.equal(getFriendlyTimeDesc(90061), "1 day, 1 hour, 1 minute, 1 second");
+  assert.equal(getFriendlyTimeDesc(172800), "2 days");
   assert.equal(getFriendlyTimeDesc(61.5), "1 minute, 1.5 seconds");
 });

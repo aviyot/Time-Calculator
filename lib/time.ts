@@ -23,26 +23,32 @@ function padZero(value: number): string | number {
 }
 
 export function formatTime(totalSeconds: number): string {
-  const remainder = totalSeconds % 3600;
+  const days = Math.trunc(totalSeconds / 86400);
+  const dayRemainder = totalSeconds % 86400;
+  const hourRemainder = dayRemainder % 3600;
 
-  return (
-    padZero(Math.trunc(totalSeconds / 3600)) +
+  const hms =
+    padZero(Math.trunc(dayRemainder / 3600)) +
     ":" +
-    padZero(Math.trunc(remainder / 60)) +
+    padZero(Math.trunc(hourRemainder / 60)) +
     ":" +
-    padZero(Math.trunc(remainder % 60))
-  );
+    padZero(Math.trunc(hourRemainder % 60));
+
+  return days > 0 ? `${days}d ${hms}` : hms;
 }
 
 export function getFriendlyTimeDesc(totalSeconds: number): string {
   if (totalSeconds === 0) return "0 hours, 0 minutes, 0 seconds";
 
-  const hours = Math.floor(totalSeconds / 3600);
-  const remainder = totalSeconds % 3600;
-  const minutes = Math.floor(remainder / 60);
-  const seconds = remainder % 60;
+  const days = Math.floor(totalSeconds / 86400);
+  const dayRemainder = totalSeconds % 86400;
+  const hours = Math.floor(dayRemainder / 3600);
+  const hourRemainder = dayRemainder % 3600;
+  const minutes = Math.floor(hourRemainder / 60);
+  const seconds = hourRemainder % 60;
 
   const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
   if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
   if (minutes > 0) {
     parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);

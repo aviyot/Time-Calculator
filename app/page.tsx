@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChangeEvent, CSSProperties } from "react";
+import type { ChangeEvent } from "react";
 import {
   calculateTotalSeconds,
   formatTime,
@@ -82,29 +82,8 @@ export default function Home() {
   const timesRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const gridTemplate = [
-    columns.hour && "1fr",
-    columns.minute && "1fr",
-    columns.second && "1fr",
-    "auto",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const gridStyle: CSSProperties & { "--grid-template": string } = {
-    "--grid-template": gridTemplate,
-  };
-
-  const timesClassName = [
-    "times-container",
-    !columns.hour && "hide-hours",
-    !columns.minute && "hide-minutes",
-    !columns.second && "hide-seconds",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
   const totalSeconds = calculateTotalSeconds(rows, columns);
+  const activeCount = timeFields.filter((f) => columns[f.key]).length;
 
   const activeRow =
     activeMenu?.type === "row"
@@ -124,7 +103,16 @@ export default function Home() {
   useEffect(() => {
     if (!activeMenu) return;
 
-    function handleClose() {
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (menuRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(".row-menu-btn, .global-menu-btn")
+      ) {
+        return;
+      }
       setActiveMenu(null);
     }
 
@@ -134,10 +122,10 @@ export default function Home() {
       }
     }
 
-    document.addEventListener("click", handleClose);
+    document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("click", handleClose);
+      document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [activeMenu]);
@@ -230,10 +218,15 @@ export default function Home() {
   }
 
   function toggleColumn(key: DurationField) {
-    setColumns((currentColumns) => ({
-      ...currentColumns,
-      [key]: !currentColumns[key],
-    }));
+    setColumns((current) => {
+      if (current[key] && timeFields.filter((f) => current[f.key]).length <= 1) {
+        return current;
+      }
+      return {
+        ...current,
+        [key]: !current[key],
+      };
+    });
   }
 
   function toggleRowMenu(rowId: number, button: HTMLButtonElement) {
@@ -273,25 +266,34 @@ export default function Home() {
         </div>
 
         <div className="toggle-bar">
-          {timeFields.map(({ key, label }) => (
-            <button
-              key={key}
-              type="button"
-              className={`toggle-btn${columns[key] ? " active" : ""}`}
-              id={`${key}Tog`}
-              title={`Toggle ${label}`}
-              aria-pressed={columns[key]}
-              onClick={() => toggleColumn(key)}
-            >
-              {label}
-            </button>
-          ))}
+          <span aria-hidden="true" />
+          {timeFields.map(({ key, label }) => {
+            const isLocked = columns[key] && activeCount === 1;
+            return (
+              <button
+                key={key}
+                type="button"
+                className={`toggle-btn${columns[key] ? " active" : ""}${isLocked ? " locked" : ""}`}
+                id={`${key}Tog`}
+                title={
+                  isLocked
+                    ? "At least one column must stay active"
+                    : `Toggle ${label}`
+                }
+                aria-pressed={columns[key]}
+                aria-disabled={isLocked || undefined}
+                onClick={() => toggleColumn(key)}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <span aria-hidden="true" />
         </div>
 
         <div
           id="times-wrapper"
-          className={timesClassName}
-          style={gridStyle}
+          className="times-container"
           onScroll={() => setActiveMenu(null)}
         >
           <div className="times" ref={timesRef}>
@@ -302,6 +304,9 @@ export default function Home() {
 
               return (
                 <div className="time-warp" data-row-id={row.id} key={row.id}>
+                  <span className="row-num" aria-hidden="true">
+                    {index + 1}
+                  </span>
                   {timeFields.map(({ key, label, placeholder }) => (
                     <input
                       key={key}
@@ -382,7 +387,6 @@ export default function Home() {
           ref={menuRef}
           className="row-menu"
           role="menu"
-          onClick={(event) => event.stopPropagation()}
         >
           <label className="row-menu-item row-menu-mul-row" htmlFor="row-menu-mul">
             <span>Multiplier</span>
@@ -428,7 +432,6 @@ export default function Home() {
           ref={menuRef}
           className="row-menu"
           role="menu"
-          onClick={(event) => event.stopPropagation()}
         >
           <button
             type="button"
