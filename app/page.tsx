@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ChangeEvent } from "react";
 import {
   calculateTotalSeconds,
@@ -11,10 +18,29 @@ import type { TimeColumns, TimeField, TimeValues } from "../lib/time";
 
 type TimeRow = TimeValues & { id: number };
 type DurationField = Exclude<TimeField, "multiplier">;
+type PersistedState = {
+  rows: TimeRow[];
+  columns: TimeColumns;
+};
 type ActiveMenu =
-  | { type: "row"; rowId: number; anchorRect: DOMRect }
-  | { type: "global"; anchorRect: DOMRect }
+  | {
+      type: "row";
+      rowId: number;
+      anchorRect: DOMRect;
+      triggerEl: HTMLButtonElement;
+    }
+  | {
+      type: "global";
+      anchorRect: DOMRect;
+      triggerEl: HTMLButtonElement;
+    }
   | null;
+type UndoState = {
+  rows: TimeRow[];
+  label: string;
+} | null;
+
+const STORAGE_KEY = "time-sum-calc:v1";
 
 const timeFields: { key: DurationField; label: string; placeholder: string }[] = [
   { key: "hour", label: "Hours", placeholder: "hh" },
@@ -26,12 +52,151 @@ function createRow(id: number): TimeRow {
   return { id, hour: "", minute: "", second: "", multiplier: "1" };
 }
 
+function getNextRowId(rows: readonly TimeRow[]): number {
+  return rows.reduce((max, row) => Math.max(max, row.id), -1) + 1;
+}
+
+function isRowEmpty(row: TimeRow): boolean {
+  return (
+    row.hour === "" &&
+    row.minute === "" &&
+    row.second === "" &&
+    (row.multiplier === "" || row.multiplier === "1")
+  );
+}
+
+function normalizeMultiplierValue(rawValue: string): string {
+  const parsed = Number(rawValue);
+  return !Number.isFinite(parsed) || parsed <= 0 ? "1" : rawValue;
+}
+
 function getMultiplierBadge(multiplier: string): string | null {
-  const value = +multiplier;
-  if (!Number.isNaN(value) && value > 0 && value !== 1) {
+  const value = Number(multiplier);
+  if (Number.isFinite(value) && value > 0 && value !== 1) {
     return `×${value}`;
   }
   return null;
+}
+
+const DEFAULT_STATE: PersistedState = {
+  rows: [createRow(0), createRow(1)],
+  columns: {
+    hour: true,
+    minute: true,
+    second: true,
+    multiplier: true,
+  },
+};
+
+let cachedState: PersistedState | null = null;
+const listeners = new Set<() => void>();
+
+function isValidTimeRow(value: unknown): value is TimeRow {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.id === "number" &&
+    Number.isFinite(candidate.id) &&
+    Number.isInteger(candidate.id) &&
+    typeof candidate.hour === "string" &&
+    typeof candidate.minute === "string" &&
+    typeof candidate.second === "string" &&
+    typeof candidate.multiplier === "string"
+  );
+}
+
+function isValidColumns(value: unknown): value is TimeColumns {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.hour === "boolean" &&
+    typeof candidate.minute === "boolean" &&
+    typeof candidate.second === "boolean" &&
+    typeof candidate.multiplier === "boolean" &&
+    (candidate.hour || candidate.minute || candidate.second)
+  );
+}
+
+function readStorage(): PersistedState {
+  if (typeof window === "undefined") return DEFAULT_STATE;
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_STATE;
+
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return DEFAULT_STATE;
+
+    const data = parsed as Record<string, unknown>;
+    if (!Array.isArray(data.rows) || !isValidColumns(data.columns)) {
+      return DEFAULT_STATE;
+    }
+
+    const seenIds = new Set<number>();
+    const validRows: TimeRow[] = [];
+    for (const item of data.rows) {
+      if (!isValidTimeRow(item)) continue;
+      let id = item.id;
+      while (seenIds.has(id)) {
+        id += 1;
+      }
+      seenIds.add(id);
+      validRows.push({
+        id,
+        hour: item.hour,
+        minute: item.minute,
+        second: item.second,
+        multiplier: item.multiplier,
+      });
+    }
+
+    return {
+      rows: validRows,
+      columns: data.columns,
+    };
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
+function getSnapshot(): PersistedState {
+  if (cachedState === null) {
+    cachedState = readStorage();
+  }
+  return cachedState;
+}
+
+function getServerSnapshot(): PersistedState {
+  return DEFAULT_STATE;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+
+  function handleStorage(event: StorageEvent) {
+    if (event.key !== STORAGE_KEY) return;
+    cachedState = null;
+    listeners.forEach((notify) => notify());
+  }
+
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function updatePersistedState(
+  updater: (current: PersistedState) => PersistedState,
+) {
+  const next = updater(getSnapshot());
+  cachedState = next;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or access errors
+  }
+  listeners.forEach((notify) => notify());
 }
 
 function DotsIcon() {
@@ -68,27 +233,151 @@ function TrashIcon() {
   );
 }
 
+function CopyIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth="2"
+      stroke="currentColor"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 0 1 1.927-.184"
+      />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth="2.5"
+      stroke="currentColor"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="m4.5 12.75 6 6 9-13.5"
+      />
+    </svg>
+  );
+}
+
 export default function Home() {
-  const [rows, setRows] = useState<TimeRow[]>(() => [createRow(0), createRow(1)]);
-  const [columns, setColumns] = useState<TimeColumns>({
-    hour: true,
-    minute: true,
-    second: true,
-    multiplier: true,
-  });
+  const { rows, columns } = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerSnapshot,
+  );
   const [activeMenu, setActiveMenu] = useState<ActiveMenu>(null);
-  const nextRowId = useRef(2);
-  const pendingFocusRow = useRef<number | null>(0);
+  const [undoState, setUndoState] = useState<UndoState>(null);
+  const [copied, setCopied] = useState(false);
+
+  const pendingFocusRow = useRef<number | null>(null);
   const timesRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const mulInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const totalSeconds = calculateTotalSeconds(rows, columns);
+  const formattedTotal = formatTime(totalSeconds);
   const activeCount = timeFields.filter((f) => columns[f.key]).length;
+  const hasClearableValues = rows.some((row) => !isRowEmpty(row));
 
-  const activeRow =
+  const activeRowIndex =
     activeMenu?.type === "row"
-      ? rows.find((row) => row.id === activeMenu.rowId) ?? null
-      : null;
+      ? rows.findIndex((row) => row.id === activeMenu.rowId)
+      : -1;
+  const activeRow = activeRowIndex >= 0 ? rows[activeRowIndex] : null;
+
+  const closeMenu = useCallback(
+    (restoreFocus = false) => {
+      if (!activeMenu) return;
+
+      if (activeMenu.type === "row") {
+        const { rowId } = activeMenu;
+        updatePersistedState((current) => ({
+          ...current,
+          rows: current.rows.map((row) =>
+            row.id === rowId
+              ? {
+                  ...row,
+                  multiplier: normalizeMultiplierValue(row.multiplier),
+                }
+              : row,
+          ),
+        }));
+      }
+
+      const { triggerEl } = activeMenu;
+      setActiveMenu(null);
+      if (restoreFocus && triggerEl.isConnected) {
+        triggerEl.focus();
+      }
+    },
+    [activeMenu],
+  );
+
+  function clearUndo() {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoState(null);
+  }
+
+  function showUndo(previousRows: TimeRow[], label: string) {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+    }
+    setUndoState({ rows: previousRows, label });
+    undoTimerRef.current = setTimeout(() => {
+      setUndoState(null);
+      undoTimerRef.current = null;
+    }, 6000);
+  }
+
+  function handleUndo() {
+    if (!undoState) return;
+    const restoredRows = undoState.rows;
+    clearUndo();
+    updatePersistedState((current) => ({
+      ...current,
+      rows: restoredRows,
+    }));
+  }
+
+  async function handleCopyTotal() {
+    try {
+      await navigator.clipboard.writeText(formattedTotal);
+      setCopied(true);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
+    } catch {
+      // Clipboard API may be unavailable or denied
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (pendingFocusRow.current === null) return;
@@ -99,6 +388,15 @@ export default function Home() {
     row?.querySelector<HTMLInputElement>("input.time:not(:disabled)")?.focus();
     pendingFocusRow.current = null;
   }, [rows]);
+
+  const openRowMenuId = activeMenu?.type === "row" ? activeMenu.rowId : null;
+
+  useEffect(() => {
+    if (openRowMenuId !== null && mulInputRef.current) {
+      mulInputRef.current.focus();
+      mulInputRef.current.select();
+    }
+  }, [openRowMenuId]);
 
   useEffect(() => {
     if (!activeMenu) return;
@@ -113,22 +411,31 @@ export default function Home() {
       ) {
         return;
       }
-      setActiveMenu(null);
+      closeMenu(false);
     }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        setActiveMenu(null);
+        event.preventDefault();
+        closeMenu(true);
       }
+    }
+
+    function handleViewportChange() {
+      closeMenu(false);
     }
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleViewportChange, true);
+    window.addEventListener("resize", handleViewportChange);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleViewportChange, true);
+      window.removeEventListener("resize", handleViewportChange);
     };
-  }, [activeMenu]);
+  }, [activeMenu, closeMenu]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -152,113 +459,214 @@ export default function Home() {
     menu.style.left = `${left}px`;
   }, [activeMenu]);
 
-  function updateRow(id: number, field: TimeField, event: ChangeEvent<HTMLInputElement>) {
+  function updateRow(
+    id: number,
+    field: TimeField,
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
     const input = event.currentTarget;
+    const rawValue = input.value;
+    const value =
+      (field === "minute" || field === "second") && rawValue.length > 2
+        ? rawValue.slice(0, 2)
+        : rawValue;
 
-    if ((field === "minute" || field === "second") && input.value.length > 2) {
-      input.value = input.value.slice(0, 2);
-    }
+    const currentRow = rows.find((row) => row.id === id);
+    const prevValue = currentRow?.[field] ?? "";
 
-    const value = input.value;
-    setRows((currentRows) =>
-      currentRows.map((row) => (row.id === id ? { ...row, [field]: value } : row)),
-    );
+    clearUndo();
+    updatePersistedState((current) => ({
+      ...current,
+      rows: current.rows.map((row) =>
+        row.id === id ? { ...row, [field]: value } : row,
+      ),
+    }));
 
-    if (field !== "multiplier" && value.length === 2) {
-      const row = input.closest(".time-warp");
-      if (!row) throw new Error("Time input is not inside a row");
+    if (
+      (field === "minute" || field === "second") &&
+      value.length === 2 &&
+      prevValue.length < 2
+    ) {
+      const rowEl = input.closest(".time-warp");
+      if (!rowEl) return;
 
-      const inputs = Array.from(row.querySelectorAll<HTMLInputElement>("input.time"));
+      const inputs = Array.from(
+        rowEl.querySelectorAll<HTMLInputElement>("input.time"),
+      );
       const currentIndex = inputs.indexOf(input);
-      const nextInput = inputs.slice(currentIndex + 1).find((item) => !item.disabled);
+      const nextInput = inputs
+        .slice(currentIndex + 1)
+        .find((item) => !item.disabled);
       if (nextInput) {
         nextInput.focus();
       } else {
         const currentRowIndex = rows.findIndex((item) => item.id === id);
-        const nextRow = currentRowIndex >= 0 ? rows[currentRowIndex + 1] : undefined;
+        const nextRow =
+          currentRowIndex >= 0 ? rows[currentRowIndex + 1] : undefined;
         if (nextRow) {
           const nextRowEl = timesRef.current?.querySelector(
             `[data-row-id="${nextRow.id}"]`,
           );
-          nextRowEl?.querySelector<HTMLInputElement>("input.time:not(:disabled)")?.focus();
+          nextRowEl
+            ?.querySelector<HTMLInputElement>("input.time:not(:disabled)")
+            ?.focus();
         } else {
-          const newRow = createRow(nextRowId.current++);
-          pendingFocusRow.current = newRow.id;
-          setRows((currentRows) => [...currentRows, newRow]);
+          updatePersistedState((current) => {
+            const newId = getNextRowId(current.rows);
+            pendingFocusRow.current = newId;
+            return {
+              ...current,
+              rows: [...current.rows, createRow(newId)],
+            };
+          });
         }
       }
     }
   }
 
-  function normalizeRowMultiplier(id: number, rawValue: string) {
-    const parsed = +rawValue;
-    if (Number.isNaN(parsed) || parsed <= 0) {
-      setRows((currentRows) =>
-        currentRows.map((row) =>
-          row.id === id ? { ...row, multiplier: "1" } : row,
-        ),
-      );
-    }
+  function addRow() {
+    clearUndo();
+    updatePersistedState((current) => {
+      const newId = getNextRowId(current.rows);
+      pendingFocusRow.current = newId;
+      return {
+        ...current,
+        rows: [...current.rows, createRow(newId)],
+      };
+    });
   }
 
-  function addRow() {
-    const newRow = createRow(nextRowId.current++);
-    pendingFocusRow.current = newRow.id;
-    setRows((currentRows) => [...currentRows, newRow]);
+  function deleteRow(rowId: number) {
+    const previousRows = rows;
+    setActiveMenu(null);
+    updatePersistedState((current) => ({
+      ...current,
+      rows: current.rows.filter((currentRow) => currentRow.id !== rowId),
+    }));
+    showUndo(previousRows, "Row deleted");
   }
 
   function clearRows() {
+    if (!hasClearableValues) return;
+    const previousRows = rows;
     setActiveMenu(null);
-    setRows((currentRows) => currentRows.map((row) => createRow(row.id)));
+    updatePersistedState((current) => ({
+      ...current,
+      rows: current.rows.map((row) => createRow(row.id)),
+    }));
+    showUndo(previousRows, "Values cleared");
   }
 
   function deleteAllRows() {
+    if (rows.length === 0) return;
+    const previousRows = rows;
     setActiveMenu(null);
-    setRows([]);
+    updatePersistedState((current) => ({
+      ...current,
+      rows: [],
+    }));
+    showUndo(previousRows, "All rows deleted");
   }
 
   function toggleColumn(key: DurationField) {
-    setColumns((current) => {
-      if (current[key] && timeFields.filter((f) => current[f.key]).length <= 1) {
+    updatePersistedState((current) => {
+      if (
+        current.columns[key] &&
+        timeFields.filter((f) => current.columns[f.key]).length <= 1
+      ) {
         return current;
       }
       return {
         ...current,
-        [key]: !current[key],
+        columns: {
+          ...current.columns,
+          [key]: !current.columns[key],
+        },
       };
     });
   }
 
   function toggleRowMenu(rowId: number, button: HTMLButtonElement) {
-    const anchorRect = button.getBoundingClientRect();
-    setActiveMenu((current) =>
-      current?.type === "row" && current.rowId === rowId
-        ? null
-        : { type: "row", rowId, anchorRect },
-    );
+    if (activeMenu?.type === "row" && activeMenu.rowId === rowId) {
+      closeMenu(false);
+      return;
+    }
+
+    if (activeMenu?.type === "row") {
+      const prevRowId = activeMenu.rowId;
+      updatePersistedState((current) => ({
+        ...current,
+        rows: current.rows.map((row) =>
+          row.id === prevRowId
+            ? {
+                ...row,
+                multiplier: normalizeMultiplierValue(row.multiplier),
+              }
+            : row,
+        ),
+      }));
+    }
+
+    setActiveMenu({
+      type: "row",
+      rowId,
+      anchorRect: button.getBoundingClientRect(),
+      triggerEl: button,
+    });
   }
 
   function toggleGlobalMenu(button: HTMLButtonElement) {
-    const anchorRect = button.getBoundingClientRect();
-    setActiveMenu((current) =>
-      current?.type === "global" ? null : { type: "global", anchorRect },
-    );
+    if (activeMenu?.type === "global") {
+      closeMenu(false);
+      return;
+    }
+
+    if (activeMenu?.type === "row") {
+      const prevRowId = activeMenu.rowId;
+      updatePersistedState((current) => ({
+        ...current,
+        rows: current.rows.map((row) =>
+          row.id === prevRowId
+            ? {
+                ...row,
+                multiplier: normalizeMultiplierValue(row.multiplier),
+              }
+            : row,
+        ),
+      }));
+    }
+
+    setActiveMenu({
+      type: "global",
+      anchorRect: button.getBoundingClientRect(),
+      triggerEl: button,
+    });
   }
 
   return (
     <>
-      <div className="bg-glow bg-glow-1" />
-      <div className="bg-glow bg-glow-2" />
+      <div className="bg-glow bg-glow-1" aria-hidden="true" />
+      <div className="bg-glow bg-glow-2" aria-hidden="true" />
 
-      <div className="calculator-card">
+      <main className="calculator-card">
         <header>
           <h1>Time Sum Calculator</h1>
         </header>
 
         <div className="result-container" aria-live="polite">
+          <button
+            type="button"
+            className={`copy-btn${copied ? " copied" : ""}`}
+            aria-label={copied ? "Total duration copied" : "Copy total duration"}
+            title={copied ? "Copied!" : "Copy total duration"}
+            onClick={handleCopyTotal}
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+            <span>{copied ? "Copied!" : "Copy"}</span>
+          </button>
           <div className="result-label">Total Duration</div>
           <div id="calc-result" className="result-time">
-            {formatTime(totalSeconds)}
+            {formattedTotal}
           </div>
           <div id="calc-desc" className="result-description">
             {getFriendlyTimeDesc(totalSeconds)}
@@ -294,51 +702,73 @@ export default function Home() {
         <div
           id="times-wrapper"
           className="times-container"
-          onScroll={() => setActiveMenu(null)}
+          onScroll={() => closeMenu(false)}
         >
           <div className="times" ref={timesRef}>
-            {rows.map((row, index) => {
-              const badge = getMultiplierBadge(row.multiplier);
-              const isRowMenuOpen =
-                activeMenu?.type === "row" && activeMenu.rowId === row.id;
+            {rows.length === 0 ? (
+              <div className="empty-state">
+                No rows yet. Click Add Row to start.
+              </div>
+            ) : (
+              rows.map((row, index) => {
+                const badge = getMultiplierBadge(row.multiplier);
+                const isRowMenuOpen =
+                  activeMenu?.type === "row" && activeMenu.rowId === row.id;
 
-              return (
-                <div className="time-warp" data-row-id={row.id} key={row.id}>
-                  <span className="row-num" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  {timeFields.map(({ key, label, placeholder }) => (
-                    <input
-                      key={key}
-                      type="number"
-                      placeholder={placeholder}
-                      aria-label={`${label} for row ${index + 1}`}
-                      className={`${key}-col ${key} time`}
-                      disabled={!columns[key]}
-                      value={row[key]}
-                      onChange={(event) => updateRow(row.id, key, event)}
-                    />
-                  ))}
-                  <button
-                    type="button"
-                    className={`row-menu-btn${isRowMenuOpen ? " open" : ""}`}
-                    title="Row actions"
-                    aria-label={`Row ${index + 1} actions`}
-                    aria-haspopup="menu"
-                    aria-expanded={isRowMenuOpen}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      toggleRowMenu(row.id, event.currentTarget);
-                    }}
-                  >
-                    {badge && <span className="mul-badge">{badge}</span>}
-                    <DotsIcon />
-                  </button>
-                </div>
-              );
-            })}
+                return (
+                  <div className="time-warp" data-row-id={row.id} key={row.id}>
+                    <span className="row-num" aria-hidden="true">
+                      {index + 1}
+                    </span>
+                    {timeFields.map(({ key, label, placeholder }) => (
+                      <input
+                        key={key}
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        placeholder={placeholder}
+                        aria-label={`${label} for row ${index + 1}`}
+                        className={`${key}-col ${key} time`}
+                        disabled={!columns[key]}
+                        value={row[key]}
+                        onWheel={(event) => event.currentTarget.blur()}
+                        onChange={(event) => updateRow(row.id, key, event)}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      className={`row-menu-btn${isRowMenuOpen ? " open" : ""}`}
+                      title={
+                        badge
+                          ? `Row actions (Multiplier ${badge})`
+                          : "Row actions"
+                      }
+                      aria-label={`Row ${index + 1} actions`}
+                      aria-haspopup="dialog"
+                      aria-expanded={isRowMenuOpen}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleRowMenu(row.id, event.currentTarget);
+                      }}
+                    >
+                      {badge && <span className="mul-badge">{badge}</span>}
+                      <DotsIcon />
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
+
+        {undoState && (
+          <div className="undo-banner" role="status" aria-live="polite">
+            <span>{undoState.label}</span>
+            <button type="button" className="undo-btn" onClick={handleUndo}>
+              Undo
+            </button>
+          </div>
+        )}
 
         <div className="add-row-section">
           <button
@@ -379,30 +809,42 @@ export default function Home() {
             <DotsIcon />
           </button>
         </div>
-      </div>
+      </main>
 
       {activeMenu?.type === "row" && activeRow && (
         <div
           id="row-menu"
           ref={menuRef}
           className="row-menu"
-          role="menu"
+          role="dialog"
+          aria-label={`Row ${activeRowIndex + 1} actions`}
         >
-          <label className="row-menu-item row-menu-mul-row" htmlFor="row-menu-mul">
+          <label
+            className="row-menu-item row-menu-mul-row"
+            htmlFor="row-menu-mul"
+          >
             <span>Multiplier</span>
             <div className="row-menu-mul-wrap">
               <span className="mul-symbol">×</span>
               <input
+                ref={mulInputRef}
                 id="row-menu-mul"
                 className="row-menu-mul-input"
                 type="number"
-                min="1"
+                min="0"
                 step="any"
+                inputMode="decimal"
                 value={activeRow.multiplier}
-                onChange={(event) => updateRow(activeRow.id, "multiplier", event)}
-                onBlur={(event) =>
-                  normalizeRowMultiplier(activeRow.id, event.currentTarget.value)
+                onWheel={(event) => event.currentTarget.blur()}
+                onChange={(event) =>
+                  updateRow(activeRow.id, "multiplier", event)
                 }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    closeMenu(true);
+                  }
+                }}
               />
             </div>
           </label>
@@ -411,14 +853,7 @@ export default function Home() {
             type="button"
             id="row-menu-delete"
             className="row-menu-item row-menu-delete"
-            role="menuitem"
-            onClick={() => {
-              const rowId = activeRow.id;
-              setActiveMenu(null);
-              setRows((currentRows) =>
-                currentRows.filter((currentRow) => currentRow.id !== rowId),
-              );
-            }}
+            onClick={() => deleteRow(activeRow.id)}
           >
             <TrashIcon />
             <span>Delete Row</span>
@@ -438,6 +873,7 @@ export default function Home() {
             id="reset-times-btn"
             className="row-menu-item row-menu-clear"
             role="menuitem"
+            disabled={!hasClearableValues}
             onClick={clearRows}
           >
             <svg
@@ -462,6 +898,7 @@ export default function Home() {
             id="del-times-btn"
             className="row-menu-item row-menu-delete"
             role="menuitem"
+            disabled={rows.length === 0}
             onClick={deleteAllRows}
           >
             <TrashIcon />
