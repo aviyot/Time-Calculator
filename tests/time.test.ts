@@ -60,3 +60,53 @@ test("formats long and fractional durations and friendly descriptions", () => {
   assert.equal(getFriendlyTimeDesc(172800), "2 days");
   assert.equal(getFriendlyTimeDesc(61.5), "1 minute, 1.5 seconds");
 });
+
+test("handles negative durations cleanly", () => {
+  assert.equal(formatTime(-65), "-00:01:05");
+  assert.equal(getFriendlyTimeDesc(-65), "-1 minute, 5 seconds");
+  assert.equal(formatTime(-90061), "-1d 01:01:01");
+  assert.equal(
+    getFriendlyTimeDesc(-90061),
+    "-1 day, 1 hour, 1 minute, 1 second",
+  );
+  assert.equal(formatTime(-0.5), "00:00:00");
+  assert.equal(getFriendlyTimeDesc(-0.5), "-0.5 seconds");
+});
+
+test("guards against non-finite and invalid numeric inputs", () => {
+  const rows = [
+    { hour: "abc", minute: "Infinity", second: "1e309", multiplier: "NaN" },
+    { hour: "", minute: "2", second: "5", multiplier: "Infinity" },
+  ];
+
+  assert.equal(calculateTotalSeconds(rows, allColumns), 125);
+  assert.equal(formatTime(Number.NaN), "00:00:00");
+  assert.equal(formatTime(Number.POSITIVE_INFINITY), "00:00:00");
+  assert.equal(
+    getFriendlyTimeDesc(Number.NaN),
+    "0 hours, 0 minutes, 0 seconds",
+  );
+  assert.equal(
+    getFriendlyTimeDesc(Number.NEGATIVE_INFINITY),
+    "0 hours, 0 minutes, 0 seconds",
+  );
+});
+
+test("avoids floating-point precision artifacts", () => {
+  const total = calculateTotalSeconds(
+    [{ hour: "", minute: "", second: "61", multiplier: "1.1" }],
+    allColumns,
+  );
+  assert.equal(total, 67.1);
+  assert.equal(getFriendlyTimeDesc(total), "1 minute, 7.1 seconds");
+
+  const decimalSum = calculateTotalSeconds(
+    [
+      { hour: "", minute: "", second: "1", multiplier: "0.1" },
+      { hour: "", minute: "", second: "1", multiplier: "0.2" },
+    ],
+    allColumns,
+  );
+  assert.equal(decimalSum, 0.3);
+  assert.equal(getFriendlyTimeDesc(decimalSum), "0.3 seconds");
+});
