@@ -176,7 +176,9 @@ function subscribe(listener: () => void): () => void {
   function handleStorage(event: StorageEvent) {
     if (event.key !== STORAGE_KEY) return;
     cachedState = null;
-    listeners.forEach((notify) => notify());
+    for (const notify of listeners) {
+      notify();
+    }
   }
 
   window.addEventListener("storage", handleStorage);
@@ -196,7 +198,9 @@ function updatePersistedState(
   } catch {
     // Ignore storage quota or access errors
   }
-  listeners.forEach((notify) => notify());
+  for (const notify of listeners) {
+    notify();
+  }
 }
 
 function DotsIcon() {
@@ -280,8 +284,10 @@ export default function Home() {
   const [activeMenu, setActiveMenu] = useState<ActiveMenu>(null);
   const [undoState, setUndoState] = useState<UndoState>(null);
   const [copied, setCopied] = useState(false);
+  const [pendingFocusRowId, setPendingFocusRowId] = useState<number | null>(
+    null,
+  );
 
-  const pendingFocusRow = useRef<number | null>(null);
   const timesRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const mulInputRef = useRef<HTMLInputElement>(null);
@@ -380,14 +386,14 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (pendingFocusRow.current === null) return;
+    if (pendingFocusRowId === null) return;
 
     const row = timesRef.current?.querySelector(
-      `[data-row-id="${pendingFocusRow.current}"]`,
+      `[data-row-id="${pendingFocusRowId}"]`,
     );
     row?.querySelector<HTMLInputElement>("input.time:not(:disabled)")?.focus();
-    pendingFocusRow.current = null;
-  }, [rows]);
+    setPendingFocusRowId(null);
+  }, [pendingFocusRowId]);
 
   const openRowMenuId = activeMenu?.type === "row" ? activeMenu.rowId : null;
 
@@ -513,7 +519,7 @@ export default function Home() {
         } else {
           updatePersistedState((current) => {
             const newId = getNextRowId(current.rows);
-            pendingFocusRow.current = newId;
+            setPendingFocusRowId(newId);
             return {
               ...current,
               rows: [...current.rows, createRow(newId)],
@@ -528,7 +534,7 @@ export default function Home() {
     clearUndo();
     updatePersistedState((current) => {
       const newId = getNextRowId(current.rows);
-      pendingFocusRow.current = newId;
+      setPendingFocusRowId(newId);
       return {
         ...current,
         rows: [...current.rows, createRow(newId)],

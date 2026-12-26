@@ -33,6 +33,16 @@ input {
   font-family: inherit;
 }
 
+/* Remove spin arrows from all inputs */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
 /* Backdrop Glow Effects */
 .bg-glow {
   position: absolute;
@@ -128,6 +138,11 @@ header h1 {
   outline: none;
 }
 
+.copy-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
 .copy-btn:hover {
   background: rgba(99, 102, 241, 0.16);
   border-color: rgba(99, 102, 241, 0.35);
@@ -193,6 +208,11 @@ header h1 {
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   outline: none;
+}
+
+.toggle-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
 }
 
 .toggle-btn.active {
@@ -320,16 +340,6 @@ header h1 {
   user-select: none;
 }
 
-/* Remove spin arrows from all inputs */
-input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-input[type="number"] {
-  -moz-appearance: textfield;
-}
-
 /* Row Menu Trigger Button */
 .row-menu-btn {
   background: rgba(255, 255, 255, 0.03);
@@ -348,6 +358,11 @@ input[type="number"] {
   cursor: pointer;
   transition: all 0.15s ease;
   outline: none;
+}
+
+.row-menu-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
 }
 
 .row-menu-btn:hover,
@@ -404,6 +419,11 @@ input[type="number"] {
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
   outline: none;
+}
+
+.row-menu-item:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
 }
 
 .row-menu-item:disabled {
@@ -508,6 +528,11 @@ input[type="number"] {
   outline: none;
 }
 
+.undo-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
 .undo-btn:hover {
   background: rgba(99, 102, 241, 0.3);
   color: #ffffff;
@@ -543,6 +568,11 @@ input[type="number"] {
   outline: none;
 }
 
+.primary-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
 .primary-btn:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 16px rgba(99, 102, 241, 0.25);
@@ -574,6 +604,11 @@ input[type="number"] {
   padding: 0;
 }
 
+.global-menu-btn:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
 .global-menu-btn:hover,
 .global-menu-btn.open {
   background: rgba(99, 102, 241, 0.12);
@@ -584,18 +619,6 @@ input[type="number"] {
 .global-menu-btn svg {
   width: 17px;
   height: 17px;
-}
-
-/* Keyboard Focus Rings */
-.toggle-btn:focus-visible,
-.row-menu-btn:focus-visible,
-.row-menu-item:focus-visible,
-.primary-btn:focus-visible,
-.global-menu-btn:focus-visible,
-.copy-btn:focus-visible,
-.undo-btn:focus-visible {
-  outline: 2px solid #818cf8;
-  outline-offset: 2px;
 }
 
 /* Small Screens */
