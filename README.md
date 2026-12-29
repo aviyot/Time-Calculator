@@ -7,17 +7,17 @@ A Next.js and TypeScript calculator for adding durations and applying multiplier
 Requires Node.js 20.9 or newer.
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Use `npm run build` and
-`npm start` for a production build, `npm test` to run the calculation tests, or
-`npm run typecheck` to check TypeScript types.
+Open [http://localhost:3000](http://localhost:3000). Use `pnpm build` and
+`pnpm start` for a production build, `pnpm test` to run the calculation tests, or
+`pnpm typecheck` to check TypeScript types.
 The tests use `tsx` to support all Node.js versions listed above.
 
-On Windows PowerShell, use `npm.cmd` instead of `npm` if the execution policy
-blocks `npm.ps1` (for example, `npm.cmd run dev`).
+On Windows PowerShell, use `pnpm.cmd` instead of `pnpm` if the execution policy
+blocks `pnpm.ps1` (for example, `pnpm.cmd dev`).
 
 The Next.js app and global styles are in `app/`; the calculation logic is in
 `lib/`.
